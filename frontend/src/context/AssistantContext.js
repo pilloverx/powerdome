@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { useToast } from '../hooks/use-toast';
+import { apiService } from '../services/apiClient';
+import { useAuth } from './AuthContext';
 
 const AssistantContext = createContext();
 
@@ -18,19 +20,58 @@ export const AssistantProvider = ({ children }) => {
   const [assistantMessages, setAssistantMessages] = useState([]);
   const [isListening, setIsListening] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
+  const { isAuthenticated } = useAuth();
 
-  // Mock initial assistant message
+  // Load conversation history when authenticated
   useEffect(() => {
-    const initialMessage = {
-      id: Date.now(),
-      type: 'assistant',
-      content: 'Good morning! I\'m your personal digital butler. How may I assist you today?',
-      timestamp: new Date(),
-      priority: 'normal'
-    };
-    setAssistantMessages([initialMessage]);
-  }, []);
+    if (isAuthenticated) {
+      loadConversationHistory();
+    } else {
+      setAssistantMessages([]);
+    }
+  }, [isAuthenticated]);
+
+  const loadConversationHistory = async () => {
+    try {
+      const conversations = await apiService.getConversations(20);
+      
+      // Convert API format to UI format
+      const messages = conversations.map(conv => ({
+        id: conv.id,
+        type: conv.message_type,
+        content: conv.message_type === 'user' ? conv.message : conv.response,
+        timestamp: new Date(conv.created_at),
+        priority: 'normal'
+      })).reverse(); // Reverse to show oldest first
+
+      // Add initial message if no conversations exist
+      if (messages.length === 0) {
+        const initialMessage = {
+          id: 'initial',
+          type: 'assistant',
+          content: 'Good morning! I\'m your personal digital butler. How may I assist you today?',
+          timestamp: new Date(),
+          priority: 'normal'
+        };
+        setAssistantMessages([initialMessage]);
+      } else {
+        setAssistantMessages(messages);
+      }
+    } catch (error) {
+      console.error('Failed to load conversation history:', error);
+      // Show initial message on error
+      const initialMessage = {
+        id: 'initial',
+        type: 'assistant',
+        content: 'Good morning! I\'m your personal digital butler. How may I assist you today?',
+        timestamp: new Date(),
+        priority: 'normal'
+      };
+      setAssistantMessages([initialMessage]);
+    }
+  };
 
   // Proactive check-in system
   useEffect(() => {
