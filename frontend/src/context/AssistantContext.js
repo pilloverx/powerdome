@@ -176,6 +176,80 @@ export const AssistantProvider = ({ children }) => {
     return userMessage;
   }, [voiceEnabled, isAuthenticated, toast]);
 
+  const speakText = useCallback((text) => {
+    if (!voiceEnabled || !window.speechSynthesis) return;
+    
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 0.9;
+    utterance.pitch = 1;
+    utterance.volume = 0.8;
+    
+    // Try to use a professional voice
+    const voices = window.speechSynthesis.getVoices();
+    const professionalVoice = voices.find(voice => 
+      voice.name.includes('Female') || voice.name.includes('Karen') || voice.name.includes('Samantha')
+    );
+    if (professionalVoice) {
+      utterance.voice = professionalVoice;
+    }
+    
+    window.speechSynthesis.speak(utterance);
+  }, [voiceEnabled]);
+
+  const startListening = useCallback(() => {
+    if (!window.webkitSpeechRecognition && !window.SpeechRecognition) {
+      toast({
+        title: "Speech Recognition Unavailable",
+        description: "Your browser doesn't support speech recognition",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    const SpeechRecognition = window.webkitSpeechRecognition || window.SpeechRecognition;
+    const recognition = new SpeechRecognition();
+    
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.lang = 'en-US';
+    
+    recognition.onstart = () => {
+      setIsListening(true);
+    };
+    
+    recognition.onresult = (event) => {
+      const transcript = event.results[0][0].transcript;
+      sendMessage(transcript, 'user');
+    };
+    
+    recognition.onerror = (event) => {
+      console.error('Speech recognition error:', event.error);
+      setIsListening(false);
+    };
+    
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+    
+    recognition.start();
+  }, [sendMessage, toast]);
+
+  const activateAssistant = useCallback(() => {
+    setIsActive(true);
+    toast({
+      title: "Digital Butler Activated",
+      description: `I'll check in every ${checkInInterval} minutes`,
+    });
+  }, [checkInInterval, toast]);
+
+  const deactivateAssistant = useCallback(() => {
+    setIsActive(false);
+    toast({
+      title: "Digital Butler Deactivated",
+      description: "I'll be here when you need me",
+    });
+  }, [toast]);
+
   const value = {
     isActive,
     setIsActive,
