@@ -176,99 +176,6 @@ export const AssistantProvider = ({ children }) => {
     return userMessage;
   }, [voiceEnabled, isAuthenticated, toast]);
 
-  const generateAssistantResponse = (userInput) => {
-    const input = userInput.toLowerCase();
-    
-    // Mock intelligent responses based on keywords
-    if (input.includes('plan') || input.includes('schedule')) {
-      return "I'll help you plan your day. Based on your current projects, I suggest focusing on the quarterly report this morning and reviewing the presentation files after lunch.";
-    } else if (input.includes('file') || input.includes('document')) {
-      return "I can see you have 3 active documents in your workspace. Would you like me to open the most recently modified file or help you organize them by project?";
-    } else if (input.includes('notification') || input.includes('alert')) {
-      return "You have 7 unread notifications. 3 are high priority emails, 2 calendar reminders, and 2 system updates. Shall I prioritize them for you?";
-    } else if (input.includes('status') || input.includes('report')) {
-      return "Here's your current status: 2 tasks completed today, 4 pending. Next deadline is tomorrow at 3 PM for the client presentation. You're on track with your weekly goals.";
-    } else if (input.includes('remind') || input.includes('remember')) {
-      return "I'll remember that for you. I've added it to your personal notes and will remind you at the appropriate time.";
-    } else {
-      return "I understand. I'm here to help with planning, file management, notifications, or any other assistance you need. Just let me know how I can support you.";
-    }
-  };
-
-  const speakText = useCallback((text) => {
-    if (!voiceEnabled || !window.speechSynthesis) return;
-    
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.9;
-    utterance.pitch = 1;
-    utterance.volume = 0.8;
-    
-    // Try to use a professional voice
-    const voices = window.speechSynthesis.getVoices();
-    const professionalVoice = voices.find(voice => 
-      voice.name.includes('Female') || voice.name.includes('Karen') || voice.name.includes('Samantha')
-    );
-    if (professionalVoice) {
-      utterance.voice = professionalVoice;
-    }
-    
-    window.speechSynthesis.speak(utterance);
-  }, [voiceEnabled]);
-
-  const startListening = useCallback(() => {
-    if (!window.webkitSpeechRecognition && !window.SpeechRecognition) {
-      toast({
-        title: "Speech Recognition Unavailable",
-        description: "Your browser doesn't support speech recognition",
-        variant: "destructive"
-      });
-      return;
-    }
-
-    const SpeechRecognition = window.webkitSpeechRecognition || window.SpeechRecognition;
-    const recognition = new SpeechRecognition();
-    
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.lang = 'en-US';
-    
-    recognition.onstart = () => {
-      setIsListening(true);
-    };
-    
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      sendMessage(transcript, 'user');
-    };
-    
-    recognition.onerror = (event) => {
-      console.error('Speech recognition error:', event.error);
-      setIsListening(false);
-    };
-    
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-    
-    recognition.start();
-  }, [sendMessage, toast]);
-
-  const activateAssistant = useCallback(() => {
-    setIsActive(true);
-    toast({
-      title: "Digital Butler Activated",
-      description: `I'll check in every ${checkInInterval} minutes`,
-    });
-  }, [checkInInterval, toast]);
-
-  const deactivateAssistant = useCallback(() => {
-    setIsActive(false);
-    toast({
-      title: "Digital Butler Deactivated",
-      description: "I'll be here when you need me",
-    });
-  }, [toast]);
-
   const value = {
     isActive,
     setIsActive,
@@ -278,6 +185,7 @@ export const AssistantProvider = ({ children }) => {
     assistantMessages,
     setAssistantMessages,
     isListening,
+    isLoading,
     voiceEnabled,
     setVoiceEnabled,
     sendMessage,
@@ -285,7 +193,8 @@ export const AssistantProvider = ({ children }) => {
     startListening,
     activateAssistant,
     deactivateAssistant,
-    initiateCheckIn
+    initiateCheckIn,
+    loadConversationHistory
   };
 
   return (
