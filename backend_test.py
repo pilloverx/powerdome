@@ -151,8 +151,13 @@ class PersonalDigitalButlerAPITester:
             'password': self.test_user['password']
         }
         
-        # Use form data for login
-        response = self._make_request('POST', '/auth/login', login_data)
+        # Use form data for login as expected by the endpoint
+        headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+        response = self.session.post(
+            f"{self.api_url}/auth/login", 
+            data=login_data,
+            headers=headers
+        )
         data = self._assert_response(response, 200, "User Login")
         
         if data:
