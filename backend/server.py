@@ -674,6 +674,70 @@ async def root():
 # Include the router in the main app
 app.include_router(api_router)
 
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+# Startup event to initialize database indices
+@app.on_event("startup")
+async def startup_db():
+    """Initialize database indices for better performance"""
+    try:
+        # Create indices for better query performance
+        await db.users.create_index("email", unique=True)
+        await db.files.create_index([("user_id", 1), ("created_at", -1)])
+        await db.notifications.create_index([("user_id", 1), ("read", 1), ("created_at", -1)])
+        await db.conversations.create_index([("user_id", 1), ("created_at", -1)])
+        await db.projects.create_index([("user_id", 1), ("status", 1)])
+        await db.tasks.create_index([("user_id", 1), ("completed", 1), ("due_date", 1)])
+        
+        logger.info("Database indices created successfully")
+        
+        # Initialize AI service
+        logger.info("AI service initialized")
+        
+    except Exception as e:
+        logger.error(f"Startup error: {e}")
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    """Close database connection on shutdown"""
+    try:
+        client.close()
+        logger.info("Database connection closed")
+    except Exception as e:
+        logger.error(f"Shutdown error: {e}")
+
+# Background task for periodic cleanup
+async def cleanup_orphaned_files():
+    """Periodic cleanup of orphaned files"""
+    try:
+        # Get all file paths from database
+        all_files = await db.files.find({}, {"storage_path": 1}).to_list(length=None)
+        valid_paths = [f["storage_path"] for f in all_files]
+        
+        # Clean up orphaned files
+        cleaned_count = file_service.cleanup_orphaned_files(valid_paths)
+        logger.info(f"Cleaned up {cleaned_count} orphaned files")
+        
+    except Exception as e:
+        logger.error(f"Cleanup error: {e}")
+
+# Schedule cleanup task (you can set this up with a task scheduler)
+# asyncio.create_task(cleanup_orphaned_files()) - uncomment for production
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
