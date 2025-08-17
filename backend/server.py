@@ -293,6 +293,384 @@ async def delete_file(
     
     return {"message": "File deleted successfully"}
 
+# Notification Routes
+@api_router.get("/notifications", response_model=List[NotificationResponse])
+async def get_notifications(
+    type_filter: Optional[NotificationType] = None,
+    priority_filter: Optional[NotificationPriority] = None,
+    unread_only: bool = False,
+    limit: int = 100,
+    current_user: User = Depends(get_current_user)
+):
+    query = {"user_id": current_user.id}
+    
+    if type_filter:
+        query["type"] = type_filter
+    if priority_filter:
+        query["priority"] = priority_filter
+    if unread_only:
+        query["read"] = False
+    
+    notifications = await db.notifications.find(query).sort("created_at", -1).limit(limit).to_list(length=limit)
+    return [NotificationResponse(**n) for n in notifications]
+
+@api_router.post("/notifications", response_model=NotificationResponse)
+async def create_notification(
+    notification_data: NotificationCreate,
+    current_user: User = Depends(get_current_user)
+):
+    notification = Notification(
+        user_id=current_user.id,
+        **notification_data.dict()
+    )
+    
+    await db.notifications.insert_one(notification.dict())
+    return NotificationResponse(**notification.dict())
+
+@api_router.put("/notifications/{notification_id}/read")
+async def mark_notification_read(
+    notification_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    result = await db.notifications.update_one(
+        {"id": notification_id, "user_id": current_user.id},
+        {
+            "$set": {
+                "read": True,
+                "read_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc)
+            }
+        }
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    
+    return {"message": "Notification marked as read"}
+
+@api_router.put("/notifications/mark-all-read")
+async def mark_all_notifications_read(current_user: User = Depends(get_current_user)):
+    await db.notifications.update_many(
+        {"user_id": current_user.id, "read": False},
+        {
+            "$set": {
+                "read": True,
+                "read_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc)
+            }
+        }
+    )
+    
+    return {"message": "All notifications marked as read"}
+
+@api_router.delete("/notifications/{notification_id}")
+async def delete_notification(
+    notification_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    result = await db.notifications.delete_one({"id": notification_id, "user_id": current_user.id})
+    
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    
+    return {"message": "Notification deleted successfully"}
+
+@api_router.get("/notifications/summary")
+async def get_notification_summary(current_user: User = Depends(get_current_user)):
+    # Get notification counts by type and priority
+    pipeline = [
+        {"$match": {"user_id": current_user.id}},
+        {
+            "$group": {
+                "_id": {
+                    "type": "$type",
+                    "priority": "$priority",
+                    "read": "$read"
+                },
+                "count": {"$sum": 1}
+            }
+        }
+    ]
+    
+    results = await db.notifications.aggregate(pipeline).to_list(length=None)
+    
+    summary = {
+        "total": 0,
+        "unread": 0,
+        "high_priority": 0,
+        "by_type": {},
+        "by_priority": {}
+    }
+    
+    for result in results:
+        count = result["count"]
+        type_name = result["_id"]["type"]
+        priority = result["_id"]["priority"]
+        read = result["_id"]["read"]
+        
+        summary["total"] += count
+        
+        if not read:
+            summary["unread"] += count
+            if priority == "high":
+                summary["high_priority"] += count
+        
+        if type_name not in summary["by_type"]:
+            summary["by_type"][type_name] = 0
+        summary["by_type"][type_name] += count
+        
+        if priority not in summary["by_priority"]:
+            summary["by_priority"][priority] = 0
+        summary["by_priority"][priority] += count
+    
+    return summary
+
+# Project Management Routes
+@api_router.get("/projects", response_model=List[ProjectResponse])
+async def get_projects(
+    status_filter: Optional[ProjectStatus] = None,
+    current_user: User = Depends(get_current_user)
+):
+    query = {"user_id": current_user.id}
+    if status_filter:
+        query["status"] = status_filter
+    
+    projects = await db.projects.find(query).sort("created_at", -1).to_list(length=100)
+    return [ProjectResponse(**p) for p in projects]
+
+@api_router.post("/projects", response_model=ProjectResponse)
+async def create_project(
+    project_data: ProjectCreate,
+    current_user: User = Depends(get_current_user)
+):
+    project = Project(
+        user_id=current_user.id,
+        **project_data.dict()
+    )
+    
+    await db.projects.insert_one(project.dict())
+    return ProjectResponse(**project.dict())
+
+@api_router.put("/projects/{project_id}", response_model=ProjectResponse)
+async def update_project(
+    project_id: str,
+    project_update: ProjectUpdate,
+    current_user: User = Depends(get_current_user)
+):
+    update_data = project_update.dict(exclude_unset=True)
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    
+    result = await db.projects.update_one(
+        {"id": project_id, "user_id": current_user.id},
+        {"$set": update_data}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    updated_project = await db.projects.find_one({"id": project_id})
+    return ProjectResponse(**updated_project)
+
+@api_router.delete("/projects/{project_id}")
+async def delete_project(
+    project_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    # Delete project files first
+    await db.files.delete_many({"project_id": project_id, "user_id": current_user.id})
+    
+    # Delete project tasks
+    await db.tasks.delete_many({"project_id": project_id, "user_id": current_user.id})
+    
+    # Delete project
+    result = await db.projects.delete_one({"id": project_id, "user_id": current_user.id})
+    
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return {"message": "Project deleted successfully"}
+
+# Task Management Routes  
+@api_router.get("/tasks", response_model=List[TaskResponse])
+async def get_tasks(
+    project_id: Optional[str] = None,
+    completed: Optional[bool] = None,
+    current_user: User = Depends(get_current_user)
+):
+    query = {"user_id": current_user.id}
+    if project_id:
+        query["project_id"] = project_id
+    if completed is not None:
+        query["completed"] = completed
+    
+    tasks = await db.tasks.find(query).sort("created_at", -1).to_list(length=100)
+    return [TaskResponse(**t) for t in tasks]
+
+@api_router.post("/tasks", response_model=TaskResponse)
+async def create_task(
+    task_data: TaskCreate,
+    current_user: User = Depends(get_current_user)
+):
+    task = Task(
+        user_id=current_user.id,
+        **task_data.dict()
+    )
+    
+    await db.tasks.insert_one(task.dict())
+    
+    # Update project task count if applicable
+    if task.project_id:
+        await db.projects.update_one(
+            {"id": task.project_id, "user_id": current_user.id},
+            {"$inc": {"task_count": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}}
+        )
+    
+    return TaskResponse(**task.dict())
+
+@api_router.put("/tasks/{task_id}", response_model=TaskResponse)
+async def update_task(
+    task_id: str,
+    task_update: TaskUpdate,
+    current_user: User = Depends(get_current_user)
+):
+    # Get current task to check completion status change
+    current_task = await db.tasks.find_one({"id": task_id, "user_id": current_user.id})
+    if not current_task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    update_data = task_update.dict(exclude_unset=True)
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    
+    # Handle completion status change
+    if "completed" in update_data and update_data["completed"] != current_task["completed"]:
+        if update_data["completed"]:
+            update_data["completed_at"] = datetime.now(timezone.utc)
+            # Update project completed task count
+            if current_task.get("project_id"):
+                await db.projects.update_one(
+                    {"id": current_task["project_id"], "user_id": current_user.id},
+                    {"$inc": {"completed_tasks": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}}
+                )
+        else:
+            update_data["completed_at"] = None
+            # Decrease project completed task count
+            if current_task.get("project_id"):
+                await db.projects.update_one(
+                    {"id": current_task["project_id"], "user_id": current_user.id},
+                    {"$inc": {"completed_tasks": -1}, "$set": {"updated_at": datetime.now(timezone.utc)}}
+                )
+    
+    await db.tasks.update_one(
+        {"id": task_id, "user_id": current_user.id},
+        {"$set": update_data}
+    )
+    
+    updated_task = await db.tasks.find_one({"id": task_id})
+    return TaskResponse(**updated_task)
+
+# Dashboard Routes
+@api_router.get("/dashboard/stats", response_model=DashboardStats)
+async def get_dashboard_stats(current_user: User = Depends(get_current_user)):
+    # Get task statistics
+    total_tasks = await db.tasks.count_documents({"user_id": current_user.id})
+    completed_tasks = await db.tasks.count_documents({"user_id": current_user.id, "completed": True})
+    
+    # Get file count
+    total_files = await db.files.count_documents({"user_id": current_user.id})
+    
+    # Get notification statistics
+    total_notifications = await db.notifications.count_documents({"user_id": current_user.id})
+    unread_notifications = await db.notifications.count_documents({"user_id": current_user.id, "read": False})
+    
+    # Get active projects count
+    active_projects = await db.projects.count_documents({"user_id": current_user.id, "status": "active"})
+    
+    # Calculate daily progress (based on completed tasks today)
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_completed = await db.tasks.count_documents({
+        "user_id": current_user.id,
+        "completed": True,
+        "completed_at": {"$gte": today_start}
+    })
+    
+    today_total = await db.tasks.count_documents({
+        "user_id": current_user.id,
+        "created_at": {"$gte": today_start}
+    })
+    
+    daily_progress = int((today_completed / today_total * 100)) if today_total > 0 else 0
+    
+    return DashboardStats(
+        total_tasks=total_tasks,
+        completed_tasks=completed_tasks,
+        total_files=total_files,
+        total_notifications=total_notifications,
+        unread_notifications=unread_notifications,
+        active_projects=active_projects,
+        daily_progress=daily_progress
+    )
+
+@api_router.get("/dashboard/recent-files", response_model=List[FileResponse])
+async def get_recent_files(
+    limit: int = 5,
+    current_user: User = Depends(get_current_user)
+):
+    files = await db.files.find({"user_id": current_user.id}).sort("updated_at", -1).limit(limit).to_list(length=limit)
+    return [FileResponse(**f) for f in files]
+
+@api_router.post("/dashboard/voice-report", response_model=VoiceReportResponse)
+async def generate_voice_report(
+    report_request: VoiceReportRequest,
+    current_user: User = Depends(get_current_user)
+):
+    # Get dashboard stats
+    stats_data = await get_dashboard_stats(current_user)
+    
+    # Get notifications if requested
+    notifications = []
+    if report_request.include_notifications:
+        notifications = await db.notifications.find({"user_id": current_user.id, "read": False}).limit(10).to_list(length=10)
+    
+    # Get files if requested  
+    files = []
+    if report_request.include_files:
+        files = await db.files.find({"user_id": current_user.id}).limit(5).to_list(length=5)
+    
+    # Get projects if requested
+    projects = []
+    if report_request.include_projects:
+        projects = await db.projects.find({"user_id": current_user.id, "status": "active"}).to_list(length=5)
+    
+    # Generate voice report using AI
+    report_text = await ai_service.generate_voice_report(
+        stats_data.dict(), notifications, files, projects
+    )
+    
+    # Extract summary points
+    summary_points = [
+        f"Tasks: {stats_data.completed_tasks}/{stats_data.total_tasks} completed",
+        f"Files: {stats_data.total_files} in workspace",
+        f"Notifications: {stats_data.unread_notifications} unread",
+        f"Projects: {stats_data.active_projects} active"
+    ]
+    
+    # Extract priority items
+    priority_items = []
+    high_priority_notifications = [n for n in notifications if n.get("priority") == "high"]
+    for notification in high_priority_notifications[:3]:
+        priority_items.append(notification.get("title", ""))
+    
+    return VoiceReportResponse(
+        report_text=report_text,
+        summary_points=summary_points,
+        priority_items=priority_items
+    )
+
+# Health check route
+@api_router.get("/")
+async def root():
+    return {"message": "Personal Digital Butler API is running", "version": "1.0.0"}
+
 # Include the router in the main app
 app.include_router(api_router)
 
