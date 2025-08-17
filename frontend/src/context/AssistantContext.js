@@ -75,14 +75,14 @@ export const AssistantProvider = ({ children }) => {
 
   // Proactive check-in system
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || !isAuthenticated) return;
 
     const checkInTimer = setInterval(() => {
       initiateCheckIn();
     }, checkInInterval * 60 * 1000); // Convert minutes to milliseconds
 
     return () => clearInterval(checkInTimer);
-  }, [isActive, checkInInterval]);
+  }, [isActive, checkInInterval, isAuthenticated]);
 
   const initiateCheckIn = useCallback(() => {
     const now = new Date();
@@ -109,10 +109,19 @@ export const AssistantProvider = ({ children }) => {
     if (voiceEnabled) {
       speakText(checkInMessage.content);
     }
-  }, [toast, voiceEnabled]);
+  }, [toast, voiceEnabled, isAuthenticated]);
 
-  const sendMessage = useCallback((content, type = 'user') => {
-    const message = {
+  const sendMessage = useCallback(async (content, type = 'user') => {
+    if (!isAuthenticated) {
+      toast({
+        title: "Authentication Required",
+        description: "Please log in to chat with your assistant",
+        variant: "destructive"
+      });
+      return null;
+    }
+
+    const userMessage = {
       id: Date.now(),
       type,
       content,
@@ -120,29 +129,52 @@ export const AssistantProvider = ({ children }) => {
       priority: 'normal'
     };
     
-    setAssistantMessages(prev => [...prev, message]);
+    setAssistantMessages(prev => [...prev, userMessage]);
     
-    // Mock assistant response
+    // Send message to AI if it's a user message
     if (type === 'user') {
-      setTimeout(() => {
-        const response = generateAssistantResponse(content);
+      setIsLoading(true);
+      try {
+        const response = await apiService.sendMessage(content);
+        
         const assistantMessage = {
-          id: Date.now() + 1,
+          id: response.id,
           type: 'assistant',
-          content: response,
-          timestamp: new Date(),
+          content: response.response,
+          timestamp: new Date(response.created_at),
           priority: 'normal'
         };
+        
         setAssistantMessages(prev => [...prev, assistantMessage]);
         
         if (voiceEnabled) {
-          speakText(response);
+          speakText(response.response);
         }
-      }, 1000);
+      } catch (error) {
+        console.error('Failed to send message:', error);
+        
+        const errorMessage = {
+          id: Date.now() + 1,
+          type: 'assistant',
+          content: 'I apologize, but I\'m having trouble processing your request right now. Please try again in a moment.',
+          timestamp: new Date(),
+          priority: 'error'
+        };
+        
+        setAssistantMessages(prev => [...prev, errorMessage]);
+        
+        toast({
+          title: "Message Failed",
+          description: "Unable to send message to assistant",
+          variant: "destructive"
+        });
+      } finally {
+        setIsLoading(false);
+      }
     }
     
-    return message;
-  }, [voiceEnabled]);
+    return userMessage;
+  }, [voiceEnabled, isAuthenticated, toast]);
 
   const generateAssistantResponse = (userInput) => {
     const input = userInput.toLowerCase();
