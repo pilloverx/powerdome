@@ -201,7 +201,7 @@ async def get_conversations(
 # File Management Routes
 @api_router.post("/files/upload", response_model=FileResponse)
 async def upload_file(
-    file: UploadFile = File(...),
+    file: UploadFile = FastAPIFile(...),
     project_id: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user)
 ):
